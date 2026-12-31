@@ -29,3 +29,13 @@ def test_trade_after_looking_ahead_is_flagged():
     trades.reveal(db, "XAUUSD", 1798538400)
     trades.place(db, "XAUUSD", "buy", None, 99, 102, 0, 1798534860)
     assert trades.listing(db, "XAUUSD")[0]["hindsight"] == 1
+
+def test_statistics_by_hand():
+    s = trades.summary([2, -1, -1, 2, -1])
+    assert (s["win_rate"], s["expectancy"], s["total_r"]) == (40.0, 0.2, 1)
+    assert (s["profit_factor"], s["max_drawdown"], s["losing_streak"]) == (1.33, 2, 2)
+
+def test_hindsight_is_excluded():
+    base = dict(id=1, note="fvg", closed=60)
+    out = trades.stats([{**base, "r": 2, "hindsight": 0}, {**base, "r": 5, "hindsight": 1}])
+    assert (out["all"]["total_r"], out["excluded"], out["curve"]) == (2, 1, [0, 2])

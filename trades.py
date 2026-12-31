@@ -66,7 +66,7 @@ def evaluate(t, bars):
             exit_price = tp
         if exit_price is not None:
             r = (exit_price - fill) / (fill - sl)
-            return {"status": "win" if r > 0 else "loss", "fill": k * fill, "r": round(r, 2)}
+            return {"status": "win" if r > 0 else "loss", "fill": k * fill, "r": round(r, 2), "closed": ts}
     status = "open" if fill is not None else "cancelled" if t["cancelled"] is not None else "pending"
     return {"status": status, "fill": None if fill is None else k * fill, "r": None}
 
@@ -86,3 +86,34 @@ def cancel(db, trade_id):
         raise ValueError("only a pending order can be cancelled")
     with db:
         db.execute("UPDATE trades SET cancelled=? WHERE id=?", (seen(db, row[0]), trade_id))
+
+def summary(rs):
+    """R results in closing order."""
+    total = peak = drawdown = streak = worst = 0.0
+    for r in rs:
+        total += r
+        peak = max(peak, total)
+        drawdown = max(drawdown, peak - total)
+        streak = streak + 1 if r <= 0 else 0
+        worst = max(worst, streak)
+    n, gains, losses = len(rs), sum(r for r in rs if r > 0), -sum(r for r in rs if r < 0)
+    return {"trades": n,
+            "win_rate": round(100 * sum(r > 0 for r in rs) / n, 1) if n else None,
+            "expectancy": round(total / n, 2) if n else None,
+            "total_r": round(total, 2),
+            "profit_factor": round(gains / losses, 2) if losses else None,
+            "max_drawdown": round(drawdown, 2),
+            "losing_streak": int(worst)}
+
+def stats(items):
+    """Closed trades only; hindsight trades are left out and counted."""
+    closed = [t for t in items if t["r"] is not None]
+    clean = sorted((t for t in closed if not t["hindsight"]), key=lambda t: (t["closed"], t["id"]))
+    groups = {}
+    for t in clean:
+        groups.setdefault(t["note"].strip() or "(no note)", []).append(t["r"])
+    curve = [0.0]
+    for t in clean:
+        curve.append(round(curve[-1] + t["r"], 2))
+    return {"all": summary([t["r"] for t in clean]), "excluded": len(closed) - len(clean),
+            "setups": {name: summary(rs) for name, rs in groups.items()}, "curve": curve}

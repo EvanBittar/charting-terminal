@@ -87,12 +87,16 @@ def cancel_trade(trade_id: int):
 @app.get("/export/{symbol}")
 def export(symbol: str):
     out = io.StringIO()
-    w = csv.DictWriter(out, trades.COLS + ["status", "fill", "r"])
+    w = csv.DictWriter(out, trades.COLS + ["status", "fill", "r", "closed"])
     w.writeheader()
     for t in trades.listing(trades.connect(), symbol):
-        for key in ("placed", "cancelled"):
-            if t[key] is not None:
+        for key in ("placed", "cancelled", "closed"):
+            if t.get(key) is not None:
                 t[key] = datetime.fromtimestamp(t[key], data.ZoneInfo("Europe/Athens")).strftime("%Y-%m-%d %H:%M")
         w.writerow(t)
     return Response("\ufeff" + out.getvalue(), media_type="text/csv",
                     headers={"Content-Disposition": f"attachment; filename={symbol}_trades.csv"})
+
+@app.get("/stats/{symbol}")
+def get_stats(symbol: str):
+    return trades.stats(trades.listing(trades.connect(), symbol))
