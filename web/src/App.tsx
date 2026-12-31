@@ -1,6 +1,7 @@
 import { dispose, init, registerOverlay, type Chart, type OverlayEvent } from "klinecharts";
 import { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
+import Trades from "./Trades";
 
 type Drawing = { name: string; points: { timestamp?: number; value?: number }[] };
 const TFS = ["1m", "5m", "15m", "1h", "4h", "1d"];
@@ -167,6 +168,7 @@ function App() {
         <span style={{ color: "#f77" }}>{error}</span>
       </div>
       <div ref={box} style={{ flex: 1, minHeight: 0 }} />
+      {symbol && <Trades symbol={symbol} cursor={cursor} />}
     </div>
   );
 }

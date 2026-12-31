@@ -1,8 +1,12 @@
+import csv
 import io
 import json
 from datetime import datetime
 from fastapi import FastAPI, HTTPException, UploadFile
 import data
+import trades
+from fastapi import Response
+from pydantic import BaseModel
 
 app = FastAPI(title="Charting Terminal")
 
@@ -20,7 +24,10 @@ def get_candles(symbol: str, tf: str = "15m", until: int | None = None, limit: i
                 raw: bool = False):
     if tf not in data.TF:
         raise HTTPException(400, f"tf must be one of {list(data.TF)}")
-    return data.candles(data.connect(), symbol.upper(), tf, until, limit, raw)
+    db = trades.connect()
+    if until is not None:
+        trades.reveal(db, symbol.upper(), until)
+    return data.candles(db, symbol.upper(), tf, until, limit, raw)
 
 @app.get("/gaps/{symbol}")
 def get_gaps(symbol: str):
@@ -49,3 +56,43 @@ def cursor_at(at: datetime):
 @app.get("/next/{symbol}")
 def next_step(symbol: str, tf: str, cursor: int):
     return data.next_cursor(data.connect(), symbol, tf, cursor)
+
+class Order(BaseModel):
+    side: str
+    entry: float | None = None
+    sl: float
+    tp: float
+    spread: float
+    cursor: int
+    note: str = ""
+
+def checked(action):
+    try:
+        return action()
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+@app.post("/trades/{symbol}")
+def place_trade(symbol: str, o: Order):
+    return checked(lambda: trades.place(trades.connect(), symbol, **o.model_dump()))
+
+@app.get("/trades/{symbol}")
+def list_trades(symbol: str):
+    return trades.listing(trades.connect(), symbol)
+
+@app.post("/cancel/{trade_id}")
+def cancel_trade(trade_id: int):
+    return checked(lambda: trades.cancel(trades.connect(), trade_id))
+
+@app.get("/export/{symbol}")
+def export(symbol: str):
+    out = io.StringIO()
+    w = csv.DictWriter(out, trades.COLS + ["status", "fill", "r"])
+    w.writeheader()
+    for t in trades.listing(trades.connect(), symbol):
+        for key in ("placed", "cancelled"):
+            if t[key] is not None:
+                t[key] = datetime.fromtimestamp(t[key], data.ZoneInfo("Europe/Athens")).strftime("%Y-%m-%d %H:%M")
+        w.writerow(t)
+    return Response("\ufeff" + out.getvalue(), media_type="text/csv",
+                    headers={"Content-Disposition": f"attachment; filename={symbol}_trades.csv"})
