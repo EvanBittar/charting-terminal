@@ -14,10 +14,11 @@ def upload(symbol: str, file: UploadFile, tz: str = "broker_eu"):
         raise HTTPException(400, str(e) or "empty file")
 
 @app.get("/candles/{symbol}")
-def get_candles(symbol: str, tf: str = "15m", until: int | None = None, limit: int = 1000):
+def get_candles(symbol: str, tf: str = "15m", until: int | None = None, limit: int = 1000,
+                raw: bool = False):
     if tf not in data.TF:
         raise HTTPException(400, f"tf must be one of {list(data.TF)}")
-    return data.candles(data.connect(), symbol.upper(), tf, until, limit)
+    return data.candles(data.connect(), symbol.upper(), tf, until, limit, raw)
 
 @app.get("/gaps/{symbol}")
 def get_gaps(symbol: str):

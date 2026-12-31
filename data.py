@@ -5,6 +5,19 @@ from zoneinfo import ZoneInfo
 
 TF = {"1m": 60, "5m": 300, "15m": 900, "1h": 3600, "4h": 14400, "1d": 86400}
 
+NY = ZoneInfo("America/New_York")
+
+def in_session(symbol, ts):
+    """Is the minute starting at ts inside market hours (New York time)?
+    Metals: daily break 16:55-18:00, Sunday open 18:00. FX: Sunday open 17:00."""
+    t = datetime.fromtimestamp(ts, NY)
+    day, minute = t.weekday(), t.hour * 60 + t.minute   # Monday = 0
+    metal = symbol.startswith(("XAU", "XAG"))
+    close, open_ = (1015, 1080) if metal else (1020, 1020)
+    if day == 5 or (day == 4 and minute >= close) or (day == 6 and minute < open_):
+        return False
+    return not (metal and close <= minute < open_)
+
 def connect(path="market.db"):
     db = sqlite3.connect(path)
     db.execute("""CREATE TABLE IF NOT EXISTS candles(
@@ -49,17 +62,19 @@ def import_csv(db, lines, symbol, tz):
     return {"added": added, "duplicates": duplicates, "invalid": invalid}
 
 def gaps(db, symbol, min_minutes=5):
-    """Holes of at least min_minutes, skipping the normal weekend close."""
+    """Holes with at least min_minutes missing INSIDE market hours."""
     out, prev = [], None
     for (ts,) in db.execute("SELECT ts FROM candles WHERE symbol=? ORDER BY ts", (symbol,)):
+        if not in_session(symbol, ts):
+            continue
         if prev and ts - prev > min_minutes * 60:
-            friday = datetime.fromtimestamp(prev, timezone.utc).weekday() == 4
-            if not (friday and ts - prev < 60 * 3600):
-                out.append({"from": prev, "to": ts, "missing": (ts - prev) // 60 - 1})
+            missing = sum(in_session(symbol, t) for t in range(prev + 60, ts, 60))
+            if missing >= min_minutes:
+                out.append({"from": prev, "to": ts, "missing": missing})
         prev = ts
     return out
 
-def candles(db, symbol, tf, until=None, limit=1000):
+def candles(db, symbol, tf, until=None, limit=1000, raw=False):
     """Candles built ONLY from minutes that closed by `until` (no future leak)."""
     step = TF[tf]
     cutoff = 2**62 if until is None else until - 60
@@ -67,6 +82,8 @@ def candles(db, symbol, tf, until=None, limit=1000):
                       (symbol, cutoff))
     out = []
     for ts, o, h, l, c, v in rows:          # newest first
+        if not raw and not in_session(symbol, ts):
+            continue
         start = ts - ts % step
         if out and out[-1]["time"] == start:
             bar = out[-1]

@@ -37,3 +37,18 @@ def test_broker_eu_follows_european_dst():
         db = load(row("10:00:00", 1, 1, 1, 1, "2026.10.28"), tz=tz)[0]
         ts = data.candles(db, "X", "1m")[0]["time"]
         assert ts % 86400 == utc_hour * 3600
+
+def test_session_filter():
+    # UTC input, December (New York = UTC-5)
+    db = load(row("21:54:00", 1, 2, 1, 2, "2026.12.17"),   # Thu 16:54, open
+              row("22:30:00", 2, 9, 2, 9, "2026.12.17"),   # daily break
+              row("12:00:00", 9, 9, 9, 9, "2026.12.19"))[0]  # Saturday
+    db.execute("UPDATE candles SET symbol='XAUUSD'")
+    assert [b["high"] for b in data.candles(db, "XAUUSD", "1m")] == [2]
+    assert len(data.candles(db, "XAUUSD", "1m", raw=True)) == 3
+
+def test_weekend_is_not_a_gap():
+    db = load(row("21:54:00", 1, 1, 1, 1, "2026.12.18"),   # Friday close
+              row("23:00:00", 1, 1, 1, 1, "2026.12.20"))[0]  # Sunday open
+    db.execute("UPDATE candles SET symbol='XAUUSD'")
+    assert data.gaps(db, "XAUUSD") == []
