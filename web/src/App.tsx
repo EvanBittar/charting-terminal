@@ -23,22 +23,36 @@ async function get<T>(url: string): Promise<T> {
   return res.json();
 }
 
+type Bar = { time: number; open: number; high: number; low: number; close: number; volume: number };
+const toK = ({ time, ...b }: Bar) => ({ ...b, timestamp: time * 1000 });
+const session = JSON.parse(localStorage.getItem("replay") ?? "null") as
+  { symbol: string; tf: string; cursor: number } | null;
+
 function App() {
   const box = useRef<HTMLDivElement>(null);
   const chart = useRef<Chart | null>(null);
   const saved = useRef(new Map<string, Drawing>());
   const [symbols, setSymbols] = useState<string[]>([]);
   const [symbol, setSymbol] = useState("");
-  const [tf, setTf] = useState("15m");
+  const [tf, setTf] = useState(session?.tf ?? "15m");
+  const [cursor, setCursor] = useState<number | null>(session?.cursor ?? null);
+  const [at, setAt] = useState("");
+  const [playing, setPlaying] = useState(false);
+  const [speed, setSpeed] = useState(500);
+  const [reload, setReload] = useState(0);
+  const busy = useRef(false);
+  const replaying = cursor !== null;
+  // Separate drawings in replay: live drawings were made knowing the future
+  const key = replaying ? `${symbol}_replay` : symbol;
   const [error, setError] = useState("");
   const fail = (e: Error) => setError(e.message);
 
   useEffect(() => {
-    get<string[]>("/symbols").then((s) => { setSymbols(s); setSymbol(s[0] ?? ""); }).catch(fail);
+    get<string[]>("/symbols").then((s) => { setSymbols(s); setSymbol(session?.symbol ?? s[0] ?? ""); }).catch(fail);
   }, []);
 
   const persist = () =>
-    fetch(`/api/drawings/${symbol}`, { method: "PUT", headers: { "Content-Type": "application/json" },
+    fetch(`/api/drawings/${key}`, { method: "PUT", headers: { "Content-Type": "application/json" },
       body: JSON.stringify([...saved.current.values()]) })
       .then((r) => { if (!r.ok) throw new Error("drawings not saved"); }).catch(fail);
 
@@ -69,29 +83,87 @@ function App() {
     chart.current = c;
     saved.current = new Map();
     c.setPriceVolumePrecision(symbol.startsWith("XAU") ? 2 : symbol.endsWith("JPY") ? 3 : 5, 0);
-    type Bar = { time: number; open: number; high: number; low: number; close: number; volume: number };
-    Promise.all([get<Bar[]>(`/candles/${symbol}?tf=${tf}&limit=5000`), get<Drawing[]>(`/drawings/${symbol}`)])
+    const until = cursor === null ? "" : `&until=${cursor}`;
+    Promise.all([get<Bar[]>(`/candles/${symbol}?tf=${tf}&limit=5000${until}`), get<Drawing[]>(`/drawings/${key}`)])
       .then(([bars, drawings]) => {
         if (stale) return;
         setError("");
-        c.applyNewData(bars.map(({ time, ...b }) => ({ ...b, timestamp: time * 1000 })));
+        c.applyNewData(bars.map(toK));
         drawings.forEach((d) => draw(d.name, d.points));
       })
       .catch(fail);
     const resize = () => c.resize();
     window.addEventListener("resize", resize);
     return () => { stale = true; window.removeEventListener("resize", resize); dispose(c); };
-  }, [symbol, tf]);
+  }, [symbol, tf, replaying, reload]);
+
+  useEffect(() => {
+    if (!symbol) return;
+    if (cursor === null) localStorage.removeItem("replay");
+    else localStorage.setItem("replay", JSON.stringify({ symbol, tf, cursor }));
+  }, [symbol, tf, cursor]);
+
+  async function forward() {
+    if (cursor === null || busy.current) return;
+    busy.current = true;
+    const target = chart.current;
+    try {
+      const next = await get<number | null>(`/next/${symbol}?tf=${tf}&cursor=${cursor}`);
+      if (next === null) return setPlaying(false);
+      const bars = await get<Bar[]>(`/candles/${symbol}?tf=${tf}&limit=2&until=${next}`);
+      if (target !== chart.current) return;  // symbol or timeframe changed meanwhile
+      bars.forEach((b) => target?.updateData(toK(b)));
+      setCursor(next);
+    } catch (e) {
+      setPlaying(false);
+      fail(e as Error);
+    } finally {
+      busy.current = false;
+    }
+  }
+
+  function back() {
+    const last = chart.current?.getDataList().at(-1);
+    if (cursor === null || !last) return;
+    setPlaying(false);
+    setCursor(last.timestamp / 1000);
+    setReload((n) => n + 1);
+  }
+
+  async function start() {
+    if (!at) return setError("Choose a date first");
+    setPlaying(false);
+    setCursor(await get<number>(`/cursor?at=${at}`));
+    setReload((n) => n + 1);
+  }
+
+  useEffect(() => {
+    if (!playing) return;
+    const id = setTimeout(forward, speed);
+    return () => clearTimeout(id);
+  }, [playing, cursor, speed, tf]);
 
   return (
     <div style={{ height: "100vh", display: "flex", flexDirection: "column" }}>
-      <div style={{ display: "flex", gap: 8, padding: 8 }}>
-        <select value={symbol} onChange={(e) => setSymbol(e.target.value)}>
+      <div style={{ display: "flex", gap: 8, padding: 8, flexWrap: "wrap" }}>
+        <select value={symbol} disabled={replaying} onChange={(e) => setSymbol(e.target.value)}>
           {symbols.map((s) => <option key={s}>{s}</option>)}
         </select>
         {TFS.map((t) => <button key={t} disabled={t === tf} onClick={() => setTf(t)}>{t}</button>)}
         <span style={{ width: 16 }} />
         {TOOLS.map(([n, label]) => <button key={n} onClick={() => draw(n)}>{label}</button>)}
+        <span style={{ width: 16 }} />
+        <input type="datetime-local" value={at} onChange={(e) => setAt(e.target.value)} />
+        <button onClick={() => start().catch(fail)}>Replay from</button>
+        {replaying && <>
+          <button onClick={back}>◀ Back</button>
+          <button onClick={() => setPlaying(!playing)}>{playing ? "Pause" : "Play"}</button>
+          <button onClick={forward}>Step ▶</button>
+          <select value={speed} onChange={(e) => setSpeed(Number(e.target.value))}>
+            <option value={1000}>1×</option><option value={500}>2×</option><option value={100}>10×</option>
+          </select>
+          <button onClick={() => { setPlaying(false); setCursor(null); }}>Exit replay</button>
+        </>}
         <span style={{ color: "#f77" }}>{error}</span>
       </div>
       <div ref={box} style={{ flex: 1, minHeight: 0 }} />

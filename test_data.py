@@ -52,3 +52,12 @@ def test_weekend_is_not_a_gap():
               row("23:00:00", 1, 1, 1, 1, "2026.12.20"))[0]  # Sunday open
     db.execute("UPDATE candles SET symbol='XAUUSD'")
     assert data.gaps(db, "XAUUSD") == []
+
+def test_replay_steps_without_leak():
+    db = load(*ROWS, row("10:07:00", 7, 9, 7, 8))[0]
+    start = data.candles(db, "X", "1m")[0]["time"]
+    first = data.next_cursor(db, "X", "5m", start)
+    assert first == start + 300
+    assert data.candles(db, "X", "5m", until=first)[-1]["high"] == 5
+    assert data.next_cursor(db, "X", "5m", first) == start + 600
+    assert data.next_cursor(db, "X", "5m", start + 600) is None

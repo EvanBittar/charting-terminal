@@ -1,5 +1,6 @@
 import io
 import json
+from datetime import datetime
 from fastapi import FastAPI, HTTPException, UploadFile
 import data
 
@@ -39,3 +40,12 @@ def save_drawings(symbol: str, items: list[dict]):
     with data.connect() as db:
         db.execute("INSERT OR REPLACE INTO drawings VALUES(?,?)", (symbol, json.dumps(items)))
     return {"saved": len(items)}
+
+@app.get("/cursor")
+def cursor_at(at: datetime):
+    """Broker wall-clock time (as shown on the chart) to a UTC cursor."""
+    return data.to_utc(at.replace(tzinfo=None), "broker_eu")
+
+@app.get("/next/{symbol}")
+def next_step(symbol: str, tf: str, cursor: int):
+    return data.next_cursor(data.connect(), symbol, tf, cursor)

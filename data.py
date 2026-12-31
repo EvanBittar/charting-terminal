@@ -75,6 +75,14 @@ def gaps(db, symbol, min_minutes=5):
         prev = ts
     return out
 
+def next_cursor(db, symbol, tf, cursor):
+    """End of the next candle that has market-hours data, or None at the end."""
+    step = TF[tf]
+    for (ts,) in db.execute("SELECT ts FROM candles WHERE symbol=? AND ts>=? ORDER BY ts", (symbol, cursor)):
+        if in_session(symbol, ts):
+            return ts - ts % step + step
+    return None
+
 def candles(db, symbol, tf, until=None, limit=1000, raw=False):
     """Candles built ONLY from minutes that closed by `until` (no future leak)."""
     step = TF[tf]
