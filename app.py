@@ -5,7 +5,7 @@ import data
 app = FastAPI(title="Charting Terminal")
 
 @app.post("/import/{symbol}")
-def upload(symbol: str, file: UploadFile, tz: str = "ny7"):
+def upload(symbol: str, file: UploadFile, tz: str = "broker_eu"):
     raw = file.file.read()
     text = raw.decode("utf-16" if raw[:2] in (b"\xff\xfe", b"\xfe\xff") else "utf-8-sig")
     try:

@@ -30,3 +30,10 @@ def test_server_time_follows_dst():
         db = load(row("10:00:00", 1, 1, 1, 1, date), tz="ny7")[0]
         ts = data.candles(db, "X", "1m")[0]["time"]
         assert ts % 86400 == utc_hour * 3600
+
+def test_broker_eu_follows_european_dst():
+    # 28 Oct 2026: Europe has left summer time, the US has not
+    for tz, utc_hour in (("broker_eu", 8), ("ny7", 7)):
+        db = load(row("10:00:00", 1, 1, 1, 1, "2026.10.28"), tz=tz)[0]
+        ts = data.candles(db, "X", "1m")[0]["time"]
+        assert ts % 86400 == utc_hour * 3600

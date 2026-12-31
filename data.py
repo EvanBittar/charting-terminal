@@ -14,6 +14,9 @@ def connect(path="market.db"):
 
 def to_utc(local, tz):
     # "ny7": common MT5 server time (New York + 7 hours, follows US DST)
+    # "broker_eu": UTC+2 winter / UTC+3 summer, European DST dates
+    if tz == "broker_eu":
+        tz = "Europe/Athens"
     if tz == "ny7":
         local, tz = local - timedelta(hours=7), "America/New_York"
     zone = timezone.utc if tz == "UTC" else ZoneInfo(tz)
