@@ -61,3 +61,16 @@ def test_replay_steps_without_leak():
     assert data.candles(db, "X", "5m", until=first)[-1]["high"] == 5
     assert data.next_cursor(db, "X", "5m", first) == start + 600
     assert data.next_cursor(db, "X", "5m", start + 600) is None
+
+def test_daily_candle_starts_at_broker_midnight():
+    # 21:59 and 22:00 UTC in winter are two different broker days
+    db = load(row("21:59:00", 1, 1, 1, 1), row("22:00:00", 2, 2, 2, 2))[0]
+    bars = data.candles(db, "X", "1d")
+    assert len(bars) == 2 and bars[1]["time"] % 86400 == 22 * 3600
+
+def test_rejects_higher_timeframe_file():
+    import pytest
+    db = data.connect(":memory:")
+    with pytest.raises(ValueError):
+        data.import_csv(db, [HEAD, *(row(f"{h:02}:00:00", 1, 1, 1, 1) for h in range(12))], "X", "UTC")
+    assert data.candles(db, "X", "1h") == []

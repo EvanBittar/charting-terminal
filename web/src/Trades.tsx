@@ -33,7 +33,10 @@ function Report({ stats }: { stats: Stats }) {
   );
 }
 
-export default function Trades({ symbol, cursor }: { symbol: string; cursor: number | null }) {
+export type Level = { price: number; color: string };
+
+export default function Trades({ symbol, cursor, onLevels }:
+  { symbol: string; cursor: number | null; onLevels: (l: Level[]) => void }) {
   const [list, setList] = useState<Trade[]>([]);
   const [form, setForm] = useState({ side: "buy", entry: "", sl: "", tp: "", spread: "", note: "" });
   const [error, setError] = useState("");
@@ -45,7 +48,14 @@ export default function Trades({ symbol, cursor }: { symbol: string; cursor: num
     return res.json();
   };
   const load = () => Promise.all([get(`/trades/${symbol}`), get(`/stats/${symbol}`)])
-    .then(([t, s]) => { setList(t); setStats(s); }).catch((e) => setError(e.message));
+    .then(([t, s]) => {
+      setList(t); setStats(s);
+      onLevels((t as Trade[]).filter((x) => x.status === "open" || x.status === "pending").flatMap((x) => {
+        const price = x.fill ?? x.entry;
+        return [...(price === null ? [] : [{ price, color: "#508cff" }]),
+                { price: x.sl, color: "#f23645" }, { price: x.tp, color: "#2dc08e" }];
+      }));
+    }).catch((e) => setError(e.message));
   useEffect(() => { if (symbol) load(); }, [symbol, cursor]);
 
   async function send(url: string, body?: object) {

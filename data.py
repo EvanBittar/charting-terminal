@@ -18,6 +18,13 @@ def in_session(symbol, ts):
         return False
     return not (metal and close <= minute < open_)
 
+BROKER = ZoneInfo("Europe/Athens")
+
+def bucket(ts, step):
+    """Candle start on broker time, so 4h and 1d open where MT5 opens them."""
+    off = int(datetime.fromtimestamp(ts, BROKER).utcoffset().total_seconds())
+    return (ts + off) // step * step - off
+
 def connect(path="market.db"):
     db = sqlite3.connect(path)
     db.execute("""CREATE TABLE IF NOT EXISTS candles(
@@ -45,6 +52,7 @@ def import_csv(db, lines, symbol, tz):
     if missing:
         raise ValueError(f"missing columns: {sorted(missing)}")
     added = duplicates = invalid = 0
+    previous, spacing = None, None
     for row in reader:
         try:
             when = datetime.strptime(f"{row[col['DATE']]} {row[col['TIME']]}", "%Y.%m.%d %H:%M:%S")
@@ -55,10 +63,17 @@ def import_csv(db, lines, symbol, tz):
         except (ValueError, IndexError):
             invalid += 1
             continue
+        ts = to_utc(when, tz)
+        if previous is not None and ts > previous:
+            spacing = min(spacing or ts - previous, ts - previous)
+        previous = ts
         cur = db.execute("INSERT OR IGNORE INTO candles VALUES(?,?,?,?,?,?,?)",
-                         (symbol, to_utc(when, tz), o, h, l, c, v))
+                         (symbol, ts, o, h, l, c, v))
         added += cur.rowcount
         duplicates += 1 - cur.rowcount
+    if spacing and spacing > 60 and added + duplicates > 10:
+        db.rollback()
+        raise ValueError("this is not an M1 file: export the M1 timeframe")
     db.commit()
     return {"added": added, "duplicates": duplicates, "invalid": invalid}
 
@@ -80,7 +95,7 @@ def next_cursor(db, symbol, tf, cursor):
     step = TF[tf]
     for (ts,) in db.execute("SELECT ts FROM candles WHERE symbol=? AND ts>=? ORDER BY ts", (symbol, cursor)):
         if in_session(symbol, ts):
-            return ts - ts % step + step
+            return bucket(ts, step) + step
     return None
 
 def candles(db, symbol, tf, until=None, limit=1000, raw=False):
@@ -93,7 +108,7 @@ def candles(db, symbol, tf, until=None, limit=1000, raw=False):
     for ts, o, h, l, c, v in rows:          # newest first
         if not raw and not in_session(symbol, ts):
             continue
-        start = ts - ts % step
+        start = bucket(ts, step)
         if out and out[-1]["time"] == start:
             bar = out[-1]
             bar.update(open=o, high=max(bar["high"], h), low=min(bar["low"], l), volume=bar["volume"] + v)
