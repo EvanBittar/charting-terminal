@@ -23,6 +23,7 @@ def connect(path="market.db"):
     db.execute("""CREATE TABLE IF NOT EXISTS candles(
         symbol TEXT, ts INTEGER, o REAL, h REAL, l REAL, c REAL, v INTEGER,
         PRIMARY KEY(symbol, ts))""")
+    db.execute("CREATE TABLE IF NOT EXISTS drawings(symbol TEXT PRIMARY KEY, body TEXT)")
     return db
 
 def to_utc(local, tz):

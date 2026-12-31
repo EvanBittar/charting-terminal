@@ -1,4 +1,5 @@
 import io
+import json
 from fastapi import FastAPI, HTTPException, UploadFile
 import data
 
@@ -23,3 +24,18 @@ def get_candles(symbol: str, tf: str = "15m", until: int | None = None, limit: i
 @app.get("/gaps/{symbol}")
 def get_gaps(symbol: str):
     return data.gaps(data.connect(), symbol.upper())
+
+@app.get("/symbols")
+def symbols():
+    return [r[0] for r in data.connect().execute("SELECT DISTINCT symbol FROM candles ORDER BY 1")]
+
+@app.get("/drawings/{symbol}")
+def load_drawings(symbol: str):
+    row = data.connect().execute("SELECT body FROM drawings WHERE symbol=?", (symbol,)).fetchone()
+    return json.loads(row[0]) if row else []
+
+@app.put("/drawings/{symbol}")
+def save_drawings(symbol: str, items: list[dict]):
+    with data.connect() as db:
+        db.execute("INSERT OR REPLACE INTO drawings VALUES(?,?)", (symbol, json.dumps(items)))
+    return {"saved": len(items)}
