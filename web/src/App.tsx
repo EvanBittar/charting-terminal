@@ -52,6 +52,7 @@ function App() {
   const [ready, setReady] = useState(0);
   const [notice, setNotice] = useState("");
   const replaying = cursor !== null;
+  const [picking, setPicking] = useState(false);
   const [indicators, setIndicators] = useState<string[]>([]);
   const [showTrades, setShowTrades] = useState(true);
   // Separate drawings in replay: live drawings were made knowing the future
@@ -206,8 +207,32 @@ function App() {
     setReload((n) => n + 1);
   }
 
+  async function pick(e: React.MouseEvent<HTMLElement>) {
+    if (!picking || !chart.current) return;
+    const rect = e.currentTarget.getBoundingClientRect();
+    const [point] = chart.current.convertFromPixel([{ x: e.clientX - rect.left, y: e.clientY - rect.top }],
+      { paneId: "candle_pane" }) as { timestamp?: number }[];
+    if (!point?.timestamp) return setError("Click on a candle");
+    // The clicked candle is the last one shown
+    const next = await get<number | null>(`/next/${symbol}?tf=${tf}&cursor=${point.timestamp / 1000}`);
+    if (next === null) return;
+    setPicking(false);
+    setPlaying(false);
+    setError("");
+    setCursor(next);
+    setReload((n) => n + 1);
+  }
+
+  useEffect(() => {
+    if (!picking) return;
+    const cancel = (e: KeyboardEvent) => { if (e.key === "Escape") setPicking(false); };
+    window.addEventListener("keydown", cancel);
+    return () => window.removeEventListener("keydown", cancel);
+  }, [picking]);
+
   async function start() {
     if (!at) return setError("Choose a date first");
+    setPicking(false);
     setPlaying(false);
     setCursor(await get<number>(`/cursor?at=${at}`));
     setReload((n) => n + 1);
@@ -237,7 +262,9 @@ function App() {
         </select>
         <span className="sep" />
         <input type="datetime-local" value={at} onChange={(e) => setAt(e.target.value)} />
-        <button onClick={() => start().catch(fail)}>⏪ Replay</button>
+        <button className={picking ? "on" : ""} onClick={() => setPicking(!picking)}>⏪ Replay</button>
+        <button onClick={() => start().catch(fail)} title="Start from the date on the left">Go to date</button>
+        {picking && <span className="on">Click a candle to start (Esc cancels)</span>}
         {replaying && <>
           <button onClick={back} title="Back (←)">⏮</button>
           <button onClick={() => setPlaying(!playing)} title="Play / pause (Space)">{playing ? "⏸" : "▶"}</button>
@@ -263,7 +290,8 @@ function App() {
         {TOOLS.map(([n, icon, label]) => <button key={n} title={label} aria-label={label} onClick={() => draw(n)}>{icon}</button>)}
         <button title="Delete all drawings" aria-label="Delete all drawings" onClick={removeDrawings}>🗑</button>
       </nav>
-      <main ref={box} className="chart" />
+      <main ref={box} className="chart" style={{ cursor: picking ? "crosshair" : undefined }}
+        onClickCapture={(e) => { pick(e).catch(fail); }} />
       <Watchlist symbols={symbols} current={symbol} replaying={replaying} version={notice} onPick={setSymbol} />
       <footer className="bottom" style={{ display: showTrades ? "block" : "none" }}>
         {symbol && <Trades symbol={symbol} cursor={cursor} onLevels={setLevels}
