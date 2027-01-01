@@ -1,11 +1,17 @@
 import { dispose, init, registerOverlay, type Chart, type OverlayEvent } from "klinecharts";
 import { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
+import "./style.css";
+import Watchlist from "./Watchlist";
 import Trades, { type Level } from "./Trades";
 
 type Drawing = { name: string; points: { timestamp?: number; value?: number }[] };
-const TFS = ["1m", "5m", "15m", "1h", "4h", "1d"];
-const TOOLS = [["horizontalStraightLine", "Horizontal"], ["segment", "Trendline"], ["rect", "Rectangle"]];
+const TFS = ["1m", "3m", "5m", "15m", "30m", "1h", "4h", "1d"];
+const TOOLS = [["segment", "╱", "Trendline"], ["rayLine", "↗", "Ray"], ["horizontalStraightLine", "―", "Horizontal line"],
+  ["verticalStraightLine", "│", "Vertical line"], ["priceChannelLine", "⫽", "Channel"], ["rect", "▭", "Rectangle"],
+  ["fibonacciLine", "≣", "Fibonacci"]];
+const INDICATORS = ["MA", "EMA", "BOLL", "VOL", "RSI", "MACD"];
+const ON_PRICE = ["MA", "EMA", "BOLL"];
 
 // KLineCharts has no built-in rectangle: two clicks give opposite corners
 registerOverlay({
@@ -46,6 +52,8 @@ function App() {
   const [ready, setReady] = useState(0);
   const [notice, setNotice] = useState("");
   const replaying = cursor !== null;
+  const [indicators, setIndicators] = useState<string[]>([]);
+  const [showTrades, setShowTrades] = useState(true);
   // Separate drawings in replay: live drawings were made knowing the future
   const key = replaying ? `${symbol}_replay` : symbol;
   const [error, setError] = useState("");
@@ -85,6 +93,9 @@ function App() {
     let stale = false;
     const c = init(box.current, { timezone: "Europe/Athens", styles: "dark" })!;
     chart.current = c;
+    c.setStyles({ grid: { horizontal: { color: "#1e1e22" }, vertical: { color: "#1e1e22" } },
+      candle: { bar: { upColor: "#089981", downColor: "#f23645", upBorderColor: "#089981",
+        downBorderColor: "#f23645", upWickColor: "#089981", downWickColor: "#f23645" } } });
     saved.current = new Map();
     c.setPriceVolumePrecision(symbol.startsWith("XAU") ? 2 : symbol.endsWith("JPY") ? 3 : 5, 0);
     const until = cursor === null ? "" : `&until=${cursor}`;
@@ -109,6 +120,25 @@ function App() {
     else localStorage.setItem("replay", JSON.stringify({ symbol, tf, cursor }));
   }, [symbol, tf, cursor]);
 
+  useEffect(() => {
+    const c = chart.current;
+    if (!c) return;
+    INDICATORS.forEach((name) => {
+      const pane = ON_PRICE.includes(name) ? "candle_pane" : `pane_${name}`;
+      c.removeIndicator(pane, name);
+      if (indicators.includes(name)) c.createIndicator(name, ON_PRICE.includes(name), { id: pane });
+    });
+  }, [indicators, ready]);
+
+  useEffect(() => { chart.current?.resize(); }, [showTrades]);
+
+  function removeDrawings() {
+    if (!confirm("Delete all drawings on this symbol?")) return;
+    saved.current.forEach((_, id) => chart.current?.removeOverlay(id));
+    saved.current.clear();
+    persist();
+  }
+
   // Entry, stop and target of open and pending trades
   useEffect(() => {
     chart.current?.removeOverlay({ groupId: "trades" });
@@ -120,7 +150,7 @@ function App() {
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (cursor === null || (e.target as HTMLElement).closest("input, select, button")) return;
+      if (cursor === null || (e.target as HTMLElement).closest(e.code === "Space" ? "input, select, button" : "input, select")) return;
       if (e.code === "ArrowRight") forward();
       else if (e.code === "ArrowLeft") back();
       else if (e.code === "Space") setPlaying((p) => !p);
@@ -188,36 +218,53 @@ function App() {
   }, [playing, cursor, speed, tf]);
 
   return (
-    <div style={{ height: "100vh", display: "flex", flexDirection: "column" }}>
-      <div style={{ display: "flex", gap: 8, padding: 8, flexWrap: "wrap" }}>
-        <select value={symbol} disabled={replaying} onChange={(e) => setSymbol(e.target.value)}>
+    <div className="app">
+      <header className="top">
+        <select value={symbol} disabled={replaying} onChange={(e) => setSymbol(e.target.value)} style={{ fontWeight: 700 }}>
           {symbols.map((s) => <option key={s}>{s}</option>)}
         </select>
-        {TFS.map((t) => <button key={t} disabled={t === tf} onClick={() => setTf(t)}>{t}</button>)}
-        <span style={{ width: 16 }} />
-        {TOOLS.map(([n, label]) => <button key={n} onClick={() => draw(n)}>{label}</button>)}
-        <span style={{ width: 16 }} />
+        <span className="sep" />
+        {TFS.map((t) => <button key={t} className={t === tf ? "on" : ""} onClick={() => setTf(t)}>{t}</button>)}
+        <span className="sep" />
+        <select value="" onChange={(e) => {
+          const n = e.target.value;
+          setIndicators((l) => (l.includes(n) ? l.filter((x) => x !== n) : [...l, n]));
+        }}>
+          <option value="" disabled>ƒx Indicators</option>
+          {INDICATORS.map((n) => <option key={n} value={n}>{indicators.includes(n) ? "✓ " : ""}{n}</option>)}
+        </select>
+        <span className="sep" />
         <input type="datetime-local" value={at} onChange={(e) => setAt(e.target.value)} />
-        <button onClick={() => start().catch(fail)}>Replay from</button>
+        <button onClick={() => start().catch(fail)}>⏪ Replay</button>
         {replaying && <>
-          <button onClick={back}>◀ Back</button>
-          <button onClick={() => setPlaying(!playing)}>{playing ? "Pause" : "Play"}</button>
-          <button onClick={forward}>Step ▶</button>
+          <button onClick={back} title="Back (←)">⏮</button>
+          <button onClick={() => setPlaying(!playing)} title="Play / pause (Space)">{playing ? "⏸" : "▶"}</button>
+          <button onClick={forward} title="Step (→)">⏭</button>
           <select value={speed} onChange={(e) => setSpeed(Number(e.target.value))}>
             <option value={1000}>1×</option><option value={500}>2×</option><option value={100}>10×</option>
           </select>
-          <button onClick={() => { setPlaying(false); setCursor(null); }}>Exit replay</button>
+          <button className="on" onClick={() => { setPlaying(false); setCursor(null); }}>✕ Exit replay</button>
         </>}
-        <label>Import CSV <input type="file" accept=".csv" onChange={(e) => {
-          const file = e.target.files?.[0];
-          if (file) upload(file).catch(fail);
-          e.target.value = "";
-        }} style={{ width: 100 }} /></label>
-        <span>{notice}</span>
-        <span style={{ color: "#f77" }}>{error}</span>
-      </div>
-      <div ref={box} style={{ flex: 1, minHeight: 0 }} />
-      {symbol && <Trades symbol={symbol} cursor={cursor} onLevels={setLevels} />}
+        <span className="sep" />
+        <label style={{ cursor: "pointer", padding: "5px 8px" }}>⤒ Import CSV
+          <input type="file" accept=".csv" hidden onChange={(e) => {
+            const file = e.target.files?.[0];
+            if (file) upload(file).catch(fail);
+            e.target.value = "";
+          }} />
+        </label>
+        <button className={showTrades ? "on" : ""} onClick={() => setShowTrades(!showTrades)}>Trades</button>
+        <span className="dim">{notice}</span><span className="err">{error}</span>
+      </header>
+      <nav className="tools">
+        {TOOLS.map(([n, icon, label]) => <button key={n} title={label} aria-label={label} onClick={() => draw(n)}>{icon}</button>)}
+        <button title="Delete all drawings" aria-label="Delete all drawings" onClick={removeDrawings}>🗑</button>
+      </nav>
+      <main ref={box} className="chart" />
+      <Watchlist symbols={symbols} current={symbol} replaying={replaying} version={notice} onPick={setSymbol} />
+      <footer className="bottom" style={{ display: showTrades ? "block" : "none" }}>
+        {symbol && <Trades symbol={symbol} cursor={cursor} onLevels={setLevels} />}
+      </footer>
     </div>
   );
 }

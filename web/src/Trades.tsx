@@ -81,7 +81,7 @@ export default function Trades({ symbol, cursor, onLevels }:
   );
 
   return (
-    <div style={{ height: "32vh", overflow: "auto", padding: 8, fontSize: 13 }}>
+    <div style={{ height: "28vh", overflow: "auto", padding: 8, fontSize: 13 }}>
       {cursor !== null ? (
         <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
           <select value={form.side} onChange={(e) => setForm({ ...form, side: e.target.value })}>
