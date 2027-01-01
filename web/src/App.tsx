@@ -142,8 +142,10 @@ function App() {
   // Entry, stop and target of open and pending trades
   useEffect(() => {
     chart.current?.removeOverlay({ groupId: "trades" });
-    levels.forEach(({ price, color }) => chart.current?.createOverlay({
-      name: "horizontalStraightLine", groupId: "trades", lock: true,
+    levels.forEach(({ price, color, onMove }) => chart.current?.createOverlay({
+      name: "horizontalStraightLine", groupId: "trades", lock: !onMove,
+      onPressedMoveEnd: ({ overlay }) => { onMove?.(overlay.points[0].value!); return false; },
+      onRightClick: () => true,
       points: [{ value: price }], styles: { line: { color, style: "dashed" as never } },
     }));
   }, [levels, ready]);
@@ -254,6 +256,7 @@ function App() {
           }} />
         </label>
         <button className={showTrades ? "on" : ""} onClick={() => setShowTrades(!showTrades)}>Trades</button>
+        <a href="/api/backup" style={{ color: "inherit", textDecoration: "none", padding: "5px 8px" }}>💾 Backup</a>
         <span className="dim">{notice}</span><span className="err">{error}</span>
       </header>
       <nav className="tools">
@@ -263,7 +266,8 @@ function App() {
       <main ref={box} className="chart" />
       <Watchlist symbols={symbols} current={symbol} replaying={replaying} version={notice} onPick={setSymbol} />
       <footer className="bottom" style={{ display: showTrades ? "block" : "none" }}>
-        {symbol && <Trades symbol={symbol} cursor={cursor} onLevels={setLevels} />}
+        {symbol && <Trades symbol={symbol} cursor={cursor} onLevels={setLevels}
+          lastPrice={() => chart.current?.getDataList().at(-1)?.close} />}
       </footer>
     </div>
   );

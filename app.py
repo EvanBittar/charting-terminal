@@ -1,9 +1,14 @@
 import csv
 import io
 import json
+import os
+import sqlite3
+import tempfile
 from datetime import datetime
 from fastapi import FastAPI, HTTPException, UploadFile
 import data
+from fastapi.responses import FileResponse
+from starlette.background import BackgroundTask
 import trades
 from fastapi import Response
 from pydantic import BaseModel
@@ -100,3 +105,15 @@ def export(symbol: str):
 @app.get("/stats/{symbol}")
 def get_stats(symbol: str):
     return trades.stats(trades.listing(trades.connect(), symbol))
+
+@app.get("/backup")
+def backup():
+    """A consistent copy of market.db (candles, drawings, trades)."""
+    fd, path = tempfile.mkstemp(suffix=".db")
+    os.close(fd)
+    src, dst = trades.connect(), sqlite3.connect(path)
+    src.backup(dst)
+    dst.close()
+    src.close()
+    name = f"market-backup-{datetime.now():%Y%m%d-%H%M}.db"
+    return FileResponse(path, filename=name, background=BackgroundTask(os.remove, path))

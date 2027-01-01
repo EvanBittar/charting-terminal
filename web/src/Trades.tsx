@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import Risk from "./Risk";
 
 type Trade = { id: number; side: string; entry: number | null; sl: number; tp: number; placed: number;
   status: string; fill: number | null; r: number | null; hindsight: number; note: string };
@@ -33,10 +34,10 @@ function Report({ stats }: { stats: Stats }) {
   );
 }
 
-export type Level = { price: number; color: string };
+export type Level = { price: number; color: string; onMove?: (price: number) => void };
 
-export default function Trades({ symbol, cursor, onLevels }:
-  { symbol: string; cursor: number | null; onLevels: (l: Level[]) => void }) {
+export default function Trades({ symbol, cursor, onLevels, lastPrice }:
+  { symbol: string; cursor: number | null; onLevels: (l: Level[]) => void; lastPrice: () => number | undefined }) {
   const [list, setList] = useState<Trade[]>([]);
   const [form, setForm] = useState({ side: "buy", entry: "", sl: "", tp: "", spread: "", note: "" });
   const [error, setError] = useState("");
@@ -48,15 +49,36 @@ export default function Trades({ symbol, cursor, onLevels }:
     return res.json();
   };
   const load = () => Promise.all([get(`/trades/${symbol}`), get(`/stats/${symbol}`)])
-    .then(([t, s]) => {
-      setList(t); setStats(s);
-      onLevels((t as Trade[]).filter((x) => x.status === "open" || x.status === "pending").flatMap((x) => {
-        const price = x.fill ?? x.entry;
-        return [...(price === null ? [] : [{ price, color: "#508cff" }]),
-                { price: x.sl, color: "#f23645" }, { price: x.tp, color: "#2dc08e" }];
-      }));
-    }).catch((e) => setError(e.message));
+    .then(([t, s]) => { setList(t); setStats(s); })
+    .catch((e) => setError(e.message));
   useEffect(() => { if (symbol) load(); }, [symbol, cursor]);
+
+  const digits = symbol.startsWith("XAU") ? 2 : symbol.endsWith("JPY") ? 3 : 5;
+
+  // Open/pending trades as fixed lines, plus draggable lines for the trade being prepared
+  useEffect(() => {
+    const fixed = list.filter((t) => t.status === "open" || t.status === "pending").flatMap((t) => {
+      const price = t.fill ?? t.entry;
+      return [...(price === null ? [] : [{ price, color: "#508cff" }]),
+              { price: t.sl, color: "#f23645" }, { price: t.tp, color: "#2dc08e" }];
+    });
+    const draft = cursor === null ? [] : ([["entry", "#f0b90b"], ["sl", "#f23645"], ["tp", "#2dc08e"]] as const)
+      .filter(([key]) => Number(form[key]) > 0)
+      .map(([key, color]) => ({ price: Number(form[key]), color,
+        onMove: (v: number) => setForm((f) => ({ ...f, [key]: v.toFixed(digits) })) }));
+    onLevels([...fixed, ...draft]);
+  }, [list, cursor, form.entry, form.sl, form.tp]);
+
+  function placeOnChart() {
+    const close = lastPrice();
+    if (!close) return;
+    const k = form.side === "buy" ? 1 : -1, from = Number(form.entry) || close, d = from * 0.002;
+    setForm({ ...form, sl: (from - k * d).toFixed(digits), tp: (from + 2 * k * d).toFixed(digits) });
+  }
+
+  const from = Number(form.entry) || (cursor === null ? 0 : lastPrice() ?? 0);
+  const rr = from && Number(form.sl) && Number(form.tp) && from !== Number(form.sl)
+    ? Math.abs((Number(form.tp) - from) / (from - Number(form.sl))).toFixed(2) : null;
 
   async function send(url: string, body?: object) {
     const res = await fetch("/api" + url, { method: "POST", headers: { "Content-Type": "application/json" },
@@ -89,9 +111,17 @@ export default function Trades({ symbol, cursor, onLevels }:
           </select>
           {input("entry", "Entry (empty = market)", 160)}{input("sl", "Stop")}{input("tp", "Target")}
           {input("spread", `Spread ${spreadFor(symbol)}`)}{input("note", "Setup / note", 200)}
-          <button onClick={lock}>Lock trade</button>
+          <button onClick={placeOnChart} title="Adds draggable stop and target lines">📍 On chart</button>
+          {rr && <span className="dim">R:R 1:{rr}</span>}
+          <button className="on" onClick={lock}>Lock trade</button>
         </div>
       ) : <div>Start a replay to place a trade.</div>}
+      {cursor !== null && (() => {
+        const close = lastPrice();
+        // A market buy fills at the ask (Bid + spread); a market sell fills at the Bid
+        const market = close && close + (form.side === "buy" ? Number(form.spread || spreadFor(symbol)) : 0);
+        return <Risk symbol={symbol} entry={form.entry ? Number(form.entry) : market} stop={Number(form.sl)} />;
+      })()}
       <span style={{ color: "#f77" }}>{error}</span>
       <a href={`/api/export/${symbol}`} style={{ color: "#8bf", float: "right" }}>Export CSV</a>
       {stats && <Report stats={stats} />}
