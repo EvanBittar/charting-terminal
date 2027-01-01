@@ -117,3 +117,7 @@ def backup():
     src.close()
     name = f"market-backup-{datetime.now():%Y%m%d-%H%M}.db"
     return FileResponse(path, filename=name, background=BackgroundTask(os.remove, path))
+
+@app.get("/last/{symbol}")
+def last_time(symbol: str):
+    return data.connect().execute("SELECT max(ts) FROM candles WHERE symbol=?", (symbol,)).fetchone()[0]

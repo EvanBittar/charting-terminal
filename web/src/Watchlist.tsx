@@ -7,6 +7,12 @@ export default function Watchlist({ symbols, current, replaying, version, onPick
   { symbols: string[]; current: string; replaying: boolean; version: string; onPick: (s: string) => void }) {
   const [quotes, setQuotes] = useState<Record<string, Quote>>({});
 
+  const [tick, setTick] = useState(0);
+  useEffect(() => {
+    const id = setInterval(() => setTick((n) => n + 1), 5000);
+    return () => clearInterval(id);
+  }, []);
+
   useEffect(() => {
     if (replaying) return;
     symbols.forEach(async (s) => {
@@ -17,7 +23,7 @@ export default function Watchlist({ symbols, current, replaying, version, onPick
       const [prev, now] = bars;
       setQuotes((q) => ({ ...q, [s]: { last: now.close, change: (now.close / prev.close - 1) * 100 } }));
     });
-  }, [symbols, replaying, version]);
+  }, [symbols, replaying, version, tick]);
 
   return (
     <aside className="watch">

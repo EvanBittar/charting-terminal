@@ -55,6 +55,7 @@ function App() {
   const [notice, setNotice] = useState("");
   const replaying = cursor !== null;
   const [picking, setPicking] = useState(false);
+  const [online, setOnline] = useState(false);
   const [indicators, setIndicators] = useState<string[]>([]);
   const [showTrades, setShowTrades] = useState(true);
   // Separate drawings in replay: live drawings were made knowing the future
@@ -197,6 +198,29 @@ function App() {
     if (cursor === null) { setSymbol(name.toUpperCase()); setReload((n) => n + 1); }
   }
 
+  // Live mode: refresh the forming candle every second (never during replay)
+  useEffect(() => {
+    setOnline(false);
+    if (!symbol || cursor !== null) return;
+    let busyNow = false;
+    const id = setInterval(async () => {
+      if (busyNow) return;
+      busyNow = true;
+      const target = chart.current;
+      try {
+        const [bars, last] = await Promise.all([
+          get<Bar[]>(`/candles/${symbol}?tf=${tf}&limit=2`), get<number>(`/last/${symbol}`)]);
+        // Skip until the history has loaded, or if the chart was replaced meanwhile
+        if (target === chart.current && target?.getDataList().length) {
+          bars.forEach((b) => target.updateData(toK(b)));
+          setOnline(Date.now() / 1000 - last < 180);
+        }
+      } catch { setOnline(false); }
+      busyNow = false;
+    }, 1000);
+    return () => clearInterval(id);
+  }, [symbol, tf, cursor]);
+
   async function forward() {
     if (cursor === null || busy.current) return;
     busy.current = true;
@@ -301,6 +325,7 @@ function App() {
         </label>
         <button className={showTrades ? "on" : ""} onClick={() => setShowTrades(!showTrades)}>Trades</button>
         <a href="/api/backup" style={{ color: "inherit", textDecoration: "none", padding: "5px 8px" }}>💾 Backup</a>
+        {!replaying && <span className={online ? "up" : "dim"}>{online ? "● Live" : "○ Offline"}</span>}
         <span className="dim">{notice}</span><span className="err">{error}</span>
       </header>
       <nav className="tools">

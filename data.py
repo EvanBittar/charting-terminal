@@ -26,7 +26,8 @@ def bucket(ts, step):
     return (ts + off) // step * step - off
 
 def connect(path="market.db"):
-    db = sqlite3.connect(path)
+    db = sqlite3.connect(path, timeout=15)
+    db.execute("PRAGMA journal_mode=WAL")  # live.py writes while the app reads
     db.execute("""CREATE TABLE IF NOT EXISTS candles(
         symbol TEXT, ts INTEGER, o REAL, h REAL, l REAL, c REAL, v INTEGER,
         PRIMARY KEY(symbol, ts))""")
