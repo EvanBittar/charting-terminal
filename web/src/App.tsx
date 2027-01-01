@@ -2,6 +2,7 @@ import { dispose, init, registerOverlay, type Chart, type OverlayEvent } from "k
 import { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import "./style.css";
+import "./overlays";
 import Watchlist from "./Watchlist";
 import Trades, { type Level } from "./Trades";
 
@@ -9,7 +10,8 @@ type Drawing = { name: string; points: { timestamp?: number; value?: number }[] 
 const TFS = ["1m", "3m", "5m", "15m", "30m", "1h", "4h", "1d"];
 const TOOLS = [["segment", "╱", "Trendline"], ["rayLine", "↗", "Ray"], ["horizontalStraightLine", "―", "Horizontal line"],
   ["verticalStraightLine", "│", "Vertical line"], ["priceChannelLine", "⫽", "Channel"], ["rect", "▭", "Rectangle"],
-  ["fibonacciLine", "≣", "Fibonacci"]];
+  ["levels", "≣", "Range levels (2 clicks: 1 then 0)"], ["position", "⇅", "Long/Short (entry, stop, target)"],
+  ["midRect", "⊟", "Box with midline"], ["arrowPath", "↝", "Arrow path (4 clicks)"]];
 const INDICATORS = ["MA", "EMA", "BOLL", "VOL", "RSI", "MACD"];
 const ON_PRICE = ["MA", "EMA", "BOLL"];
 
@@ -69,14 +71,29 @@ function App() {
       body: JSON.stringify([...saved.current.values()]) })
       .then((r) => { if (!r.ok) throw new Error("drawings not saved"); }).catch(fail);
 
+  // The empty space after the last candle has no timestamps, so convert using the timeframe
+  function anchor() {
+    const bars = chart.current?.getDataList() ?? [];
+    const step = { "1m": 60, "3m": 180, "5m": 300, "15m": 900, "30m": 1800, "1h": 3600, "4h": 14400, "1d": 86400 }[tf]! * 1000;
+    return { last: bars.length - 1, time: bars.at(-1)?.timestamp ?? 0, step };
+  }
+
   function draw(name: string, points?: Drawing["points"]) {
     const keep = ({ overlay }: OverlayEvent) => {
-      saved.current.set(overlay.id, { name, points: overlay.points.map(({ timestamp, value }) => ({ timestamp, value })) });
+      saved.current.set(overlay.id, { name, points: overlay.points.map(({ timestamp, dataIndex, value }) => {
+        const a = anchor();
+        return { timestamp: timestamp ?? a.time + ((dataIndex ?? a.last) - a.last) * a.step, value };
+      }) });
       persist();
       return false;
     };
     const id = chart.current?.createOverlay({
-      name, points,
+      name,
+      points: points?.map((p) => {
+        const a = anchor();
+        return p.timestamp !== undefined && p.timestamp > a.time
+          ? { dataIndex: a.last + Math.round((p.timestamp - a.time) / a.step), value: p.value } : p;
+      }),
       onDrawEnd: keep,
       onPressedMoveEnd: keep,
       onRightClick: ({ overlay }) => {
